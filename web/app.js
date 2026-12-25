@@ -2,6 +2,7 @@
 
 import { attachSwipe, startWristFlick } from "./gesture.js";
 import { angleDiff, normalize, startCompass } from "./heading.js";
+import { createTile, updateTile } from "./strip.js";
 
 const TOKEN_KEY = "flick.token";
 const TOKEN_HEADER = "X-Flick-Token";
@@ -11,11 +12,17 @@ const state = {
   // "checking" | "paired" | "unpaired" | "offline"
   pairing: "checking",
   host: "",
-  // { file: File, url: string } for the photo on the card, or null.
+  // Every picked file, in order: { file, name, status, fraction, error, tile }.
+  // status: "waiting" (needs a flick) | "queued" | "sending" | "saved" | "failed"
+  items: [],
+  // { item, url } for the photo on the card (the first waiting item), or null.
   photo: null,
-  // Further picked photos, sent one per flick after the card.
-  queue: [],
-  sending: false,
+  // The card is animating off screen.
+  flying: false,
+  // { total, done, saved, failed, error } while uploads run, or null.
+  run: null,
+  // Upload progress may not replace the status text before this time.
+  statusHeldUntil: 0,
   // The picker is open, or the phone is still handing over picked files.
   preparing: false,
   // "off" | "on" | "denied" | "unsupported"
@@ -109,9 +116,7 @@ async function checkPairing() {
   try {
     const res = await api("/api/ping");
     if (res.status === 401) {
-      state.token = null;
-      storeSet(TOKEN_KEY, null);
-      state.pairing = "unpaired";
+      unpair();
     } else if (res.ok) {
       state.host = (await res.json()).host;
       state.pairing = "paired";
@@ -143,9 +148,10 @@ function render() {
   renderDirection();
   renderWrist();
   renderSendAll();
+  renderStrip(main);
   $("unpaired").hidden = !unpaired;
   $("calibrate").hidden = !calibrating;
-  const busy = state.preparing || state.sending;
+  const busy = state.preparing || state.run !== null;
   $("empty").hidden = !main || state.photo !== null || busy;
   $("busy").hidden = !main || state.photo !== null || !busy;
   renderBusy();
@@ -270,10 +276,10 @@ function toggleWrist() {
 // The "send all" switch only matters, so only shows, with 2+ files picked.
 function renderSendAll() {
   const btn = $("sendall-btn");
-  const stacked = state.photo !== null && state.queue.length > 0;
+  const count = waiting().length;
+  const stacked = state.photo !== null && count > 1;
   btn.hidden = state.pairing === "unpaired" || state.calibrating || !stacked;
   btn.setAttribute("aria-checked", String(state.sendAll));
-  const count = state.queue.length + 1;
   $("sendall-label").textContent = `Send all ${count} with one flick`;
 }
 
@@ -286,7 +292,7 @@ function toggleSendAll() {
 // The whole phone was flicked. Only sends with a working compass that
 // pointed at the laptop just before, so putting the phone down cannot send.
 function onWristFlick() {
-  if (!state.wristEnabled || !state.photo || state.sending || state.calibrating) return;
+  if (!state.wristEnabled || !state.photo || state.flying || state.calibrating) return;
   if (state.pairing === "unpaired" || document.hidden) return;
   const problem =
     state.compass === "on"
@@ -321,6 +327,9 @@ function saveCalibration() {
   setCalibrating(false);
 }
 
+const withStatus = (status) => state.items.filter((item) => item.status === status);
+const waiting = () => withStatus("waiting");
+
 const isVideo = (file) => file.type.startsWith("video/");
 
 function formatDuration(seconds) {
@@ -330,12 +339,12 @@ function formatDuration(seconds) {
 }
 
 // Show a photo or video on the card (a muted, looping preview for videos).
-function setPhoto(file) {
+function setPhoto(item) {
   if (state.photo) URL.revokeObjectURL(state.photo.url);
-  state.photo = file ? { file, url: URL.createObjectURL(file) } : null;
+  state.photo = item ? { item, url: URL.createObjectURL(item.file) } : null;
   const img = $("card-img");
   const video = $("card-video");
-  const showVideo = state.photo !== null && isVideo(state.photo.file);
+  const showVideo = state.photo !== null && isVideo(item.file);
   img.hidden = showVideo;
   video.hidden = !showVideo;
   $("video-badge").hidden = !showVideo;
@@ -360,16 +369,51 @@ function setPhoto(file) {
 
 // Photos waiting under the top card.
 function renderStack() {
-  const waiting = state.queue.length;
-  $("card").classList.toggle("stacked", waiting > 0);
-  $("stack-count").hidden = waiting === 0;
-  $("stack-count").textContent = `+${waiting}`;
+  const under = waiting().length - 1;
+  $("card").classList.toggle("stacked", under > 0);
+  $("stack-count").hidden = under <= 0;
+  $("stack-count").textContent = `+${under}`;
   renderSendAll();
 }
 
-// Show the next waiting photo on the card (or none).
-function showNext() {
-  setPhoto(state.queue.shift() ?? null);
+// Put the first waiting file on the card (or none).
+function syncCard() {
+  if (state.flying) return;
+  const next = waiting()[0] ?? null;
+  if (next !== (state.photo?.item ?? null)) {
+    setPhoto(next);
+  } else {
+    renderStack();
+    render();
+  }
+}
+
+function addItem(file) {
+  const item = { file, name: file.name, status: "waiting", fraction: 0, error: null };
+  item.tile = createTile(file, isVideo(file), () => onTileTap(item));
+  updateTile(item.tile, item);
+  state.items.push(item);
+  $("strip").append(item.tile);
+}
+
+function removeItems(status) {
+  for (const item of withStatus(status)) item.tile.remove();
+  state.items = state.items.filter((item) => item.status !== status);
+}
+
+function setItem(item, changes) {
+  Object.assign(item, changes);
+  updateTile(item.tile, item);
+}
+
+// A single waiting photo is already on the card, so it needs no strip.
+function renderStrip(main) {
+  const show = main && (state.items.length > 1 || state.items.some((i) => i.status !== "waiting"));
+  $("strip").hidden = !show;
+  document.body.classList.toggle("has-strip", show);
+  const failed = withStatus("failed");
+  $("error-actions").hidden = !main || state.run !== null || failed.length === 0;
+  $("retry-btn").hidden = failed.every((item) => item.error.permanent);
 }
 
 // The browser fires "change" only once the phone has prepared every picked
@@ -385,18 +429,20 @@ function onPick(event) {
   const files = [...event.target.files];
   // Reset so picking the same photo again still fires "change".
   event.target.value = "";
-  if (files.length) {
-    state.queue.push(...files);
-    if (!state.photo) showNext();
-    else renderStack();
-    const wrist = state.wristEnabled && state.motion === "on" && state.compass === "on";
-    setStatus(
-      wrist ? "Point at the laptop, then swipe up or flick the phone." : "Point at the laptop and swipe up.",
-    );
-  }
+  if (!files.length) return;
+  // A new pick starts fresh: files already on the laptop leave the strip.
+  removeItems("saved");
+  files.forEach(addItem);
+  syncCard();
+  if (state.run) return;
+  const wrist = state.wristEnabled && state.motion === "on" && state.compass === "on";
+  setStatus(
+    wrist ? "Point at the laptop, then swipe up or flick the phone." : "Point at the laptop and swipe up.",
+  );
 }
 
 function moveCard(dx, dy) {
+  if (state.flying) return;
   const card = $("card");
   card.style.transition = "none";
   // Follow the finger upwards; resist downward and sideways drags.
@@ -405,6 +451,7 @@ function moveCard(dx, dy) {
 }
 
 function resetCard() {
+  if (state.flying) return;
   const card = $("card");
   card.style.transition = "transform 200ms ease-out";
   card.style.transform = "";
@@ -437,30 +484,37 @@ const UPLOAD_ERRORS = {
   507: "Laptop disk is full.",
 };
 
+const STATUS_HOLD_MS = 2500;
+
 function setStatus(text, tone = "") {
   const el = $("status");
   el.textContent = text;
   el.className = `status ${tone}`;
-  showErrorActions(null);
+  // Leave errors readable while uploads keep reporting progress.
+  state.statusHeldUntil = tone === "err" ? performance.now() + STATUS_HOLD_MS : 0;
 }
 
-// After a failed upload: "retry" when trying again can help (network,
-// busy, disk full), "skip" when this photo can never be sent (too large,
-// wrong type), null to hide both.
-function showErrorActions(kind) {
-  $("error-actions").hidden = kind === null;
-  $("retry-btn").hidden = kind !== "retry";
-  $("skip-btn").hidden = kind === null;
+// An explicit tap: send failed files again without another flick.
+function retryFailed() {
+  enqueue(withStatus("failed").filter((item) => !item.error.permanent));
 }
 
-function retry() {
-  // An explicit tap: send the top photo again without another flick.
-  onFlick(0);
+function removeFailed() {
+  removeItems("failed");
+  setStatus("Removed.");
+  render();
 }
 
-function skip() {
-  setStatus("Skipped.");
-  showNext();
+function onTileTap(item) {
+  if (item.status !== "failed") return;
+  if (!item.error.permanent) {
+    enqueue([item]);
+    return;
+  }
+  item.tile.remove();
+  state.items = state.items.filter((other) => other !== item);
+  setStatus(`Removed. ${item.error.message}`);
+  render();
 }
 
 // Give up when an upload makes no progress for this long. There is no
@@ -505,6 +559,8 @@ function upload(file, onProgress) {
       }
       const error = new Error(UPLOAD_ERRORS[xhr.status] ?? `Upload failed (${xhr.status}).`);
       error.status = xhr.status;
+      // Too large or wrong type: sending it again can never help.
+      error.permanent = xhr.status === 413 || xhr.status === 415;
       reject(error);
     };
     xhr.onerror = () => {
@@ -518,16 +574,11 @@ function upload(file, onProgress) {
   });
 }
 
-// Progress bar under the status line; fraction null hides it.
-function showProgress(fraction, label = "Sending") {
-  const bar = $("progress");
-  bar.hidden = fraction === null;
-  if (fraction === null) return;
-  const percent = Math.round(fraction * 100);
-  $("progress-fill").style.width = `${percent}%`;
-  const el = $("status");
-  el.textContent = `${label}… ${percent}%`;
-  el.className = "status";
+function showProgress(fraction) {
+  if (performance.now() < state.statusHeldUntil) return;
+  const { done, total } = state.run;
+  const label = total > 1 ? `Sending ${done + 1} of ${total}` : "Sending";
+  setStatus(`${label}… ${Math.round(fraction * 100)}%`);
 }
 
 // A real flick while not pointing at the laptop: spring back and say why.
@@ -537,78 +588,90 @@ function onBlocked() {
   navigator.vibrate?.([20, 60, 20]);
 }
 
-// Sends the top card, or with "send all" on the whole stack, one file
-// after another. Files that fail go back on top of the stack.
+// Sends the top card, or with "send all" every waiting file. Uploads carry
+// on in the background, so the next file can be flicked meanwhile.
 async function onFlick(dx) {
-  if (state.sending || !state.photo) return;
-  state.sending = true;
-  const all = state.sendAll && state.queue.length > 0;
-  const batch = all ? [state.photo.file, ...state.queue] : [state.photo.file];
-  if (all) state.queue = [];
-  const total = batch.length;
-  const label = (i) => (total > 1 ? `Sending ${i + 1} of ${total}` : "Sending");
-  const send = (i) => upload(batch[i], (fraction) => showProgress(fraction, label(i)));
-
-  showProgress(0, label(0));
-  // The first upload runs during the fly-off animation; mark it handled now
-  // so an early failure is not reported as an unhandled rejection meanwhile.
-  const first = send(0);
-  first.catch(() => {});
+  if (state.flying || !state.photo) return;
+  state.flying = true;
+  enqueue(state.sendAll ? waiting() : [state.photo.item]);
   await flyAway(dx);
+  state.flying = false;
   clearCard();
-  if (all) setPhoto(null);
-  else showNext();
+  syncCard();
+}
 
-  const saved = [];
-  const failed = [];
-  let lastError = null;
-  for (let i = 0; i < total; i++) {
-    // Unpaired or offline: the rest would fail the same way, keep them.
-    if (lastError?.status === 401 || lastError?.offline) {
-      failed.push(batch[i]);
-      continue;
-    }
-    try {
-      saved.push((await (i === 0 ? first : send(i))).saved);
-    } catch (error) {
-      failed.push(batch[i]);
-      lastError = error;
-    }
-  }
-  showProgress(null);
-  state.sending = false;
+function enqueue(items) {
+  if (!items.length) return;
+  for (const item of items) setItem(item, { status: "queued", fraction: 0, error: null });
+  if (state.run) state.run.total += items.length;
+  else runUploads();
+}
+
+// Uploads queued files one after another until none are left.
+async function runUploads() {
+  const run = { total: withStatus("queued").length, done: 0, saved: [], failed: 0, error: null };
+  state.run = run;
+  state.statusHeldUntil = 0;
   render();
+  let item;
+  while ((item = withStatus("queued")[0])) {
+    await sendItem(item, run);
+    run.done += 1;
+  }
+  state.run = null;
+  syncCard();
+  reportRun(run);
+}
 
-  if (!failed.length) {
-    const left = state.queue.length + (state.photo ? 1 : 0);
-    const what = total > 1 ? `Sent all ${total}` : `Sent: ${saved[0]}`;
-    setStatus(`${what}${left ? ` (${left} to go)` : ""}`, "ok");
-    navigator.vibrate?.(30);
+async function sendItem(item, run) {
+  setItem(item, { status: "sending" });
+  item.tile.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  showProgress(0);
+  try {
+    const { saved } = await upload(item.file, (fraction) => {
+      setItem(item, { fraction });
+      showProgress(fraction);
+    });
+    // Drop the file so the phone can free it; the tile keeps its thumbnail.
+    setItem(item, { status: "saved", file: null });
+    run.saved.push(saved);
+  } catch (error) {
+    run.error = error;
+    // Unpaired or offline: the rest would fail the same way.
+    const stop = error.status === 401 || error.offline;
+    const hit = stop ? [item, ...withStatus("queued")] : [item];
+    run.failed += hit.length;
+    // After pairing again, unsent files need a new flick.
+    const status = error.status === 401 ? "waiting" : "failed";
+    for (const other of hit) setItem(other, { status, fraction: 0, error });
+    if (error.status === 401) unpair();
+  }
+}
+
+function unpair() {
+  state.token = null;
+  storeSet(TOKEN_KEY, null);
+  state.pairing = "unpaired";
+}
+
+function reportRun({ saved, failed, error }) {
+  if (failed) {
+    const partly = saved.length ? `${saved.length} sent, ${failed} not sent. ` : "";
+    setStatus(`${partly}${error.message}`, "err");
     return;
   }
-
-  // Failed files go back on top, before anything still waiting.
-  const waiting = state.photo ? [state.photo.file, ...state.queue] : state.queue;
-  state.queue = [...failed.slice(1), ...waiting];
-  setPhoto(failed[0]);
-  if (lastError.status === 401) {
-    state.token = null;
-    storeSet(TOKEN_KEY, null);
-    state.pairing = "unpaired";
-    render();
-  }
-  const partly = saved.length ? `${saved.length} sent, ${failed.length} not sent. ` : "";
-  setStatus(`${partly}${lastError.message}`, "err");
-  if (lastError.status === 413 || lastError.status === 415) showErrorActions("skip");
-  else if (lastError.status !== 401) showErrorActions("retry");
+  const left = waiting().length;
+  const what = saved.length > 1 ? `Sent all ${saved.length}` : `Sent: ${saved[0]}`;
+  setStatus(`${what}${left ? ` (${left} to go)` : ""}`, "ok");
+  navigator.vibrate?.(30);
 }
 
 async function init() {
   $("file-input").addEventListener("click", () => setPreparing(true));
   $("file-input").addEventListener("cancel", () => setPreparing(false));
   $("file-input").addEventListener("change", onPick);
-  $("retry-btn").addEventListener("click", retry);
-  $("skip-btn").addEventListener("click", skip);
+  $("retry-btn").addEventListener("click", retryFailed);
+  $("skip-btn").addEventListener("click", removeFailed);
   // One tap asks for both sensors: on iPhone each requestPermission call
   // must start inside the tap, before any await.
   $("compass-btn").addEventListener("click", () => {
