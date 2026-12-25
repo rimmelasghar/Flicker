@@ -90,8 +90,6 @@ export function updateTile(tile, { name, status, fraction, error }) {
   tile.className = `tile ${status}${video ? " video" : ""}`;
   tile.style.setProperty("--done", `${Math.round(fraction * 100)}%`);
   let label = `${name}: ${LABEL[status]}`;
-  if (status === "failed") label += `. ${error.message} Tap to ${error.permanent ? "remove" : "retry"}.`;
-  tile.setAttribute("aria-label", label);
-  // Only failed files do something when tapped.
-  tile.setAttribute("aria-disabled", String(status !== "failed"));
+  if (status === "failed") label += `, ${error.message}`;
+  tile.setAttribute("aria-label", `${label}. Tap to preview.`);
 }

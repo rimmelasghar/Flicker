@@ -304,6 +304,53 @@ code {
 .status.ok { color: var(--ok); background: var(--ok-soft); }
 .status.err { color: var(--err); background: var(--err-soft); }
 
+.round-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / .16);
+  color: #fff;
+  cursor: pointer;
+}
+.round-btn:disabled { opacity: .3; }
+.round-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.card-remove { position: absolute; top: 8px; left: 8px; width: 40px; height: 40px; background: rgb(16 24 40 / .65); touch-action: manipulation; }
+
+/* Full-screen preview */
+.viewer {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: calc(10px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  border: 0;
+  background: #000;
+  color: #fff;
+}
+.viewer[open] { display: flex; flex-direction: column; gap: 12px; }
+.viewer-bar, .viewer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.viewer-media { flex: 1; min-height: 0; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); text-align: center; }
+.viewer-media img, .viewer-media video { width: 100%; height: 100%; object-fit: contain; }
+.viewer-note { text-align: center; font-size: .9rem; color: #c3c9d4; }
+.viewer-note.err { color: #ff8a80; }
+.viewer-remove { background: var(--err); color: #fff; }
+
+.selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 24rem;
+  font-size: .9rem;
+  font-weight: 500;
+}
+
 /* Thumbnail strip */
 .strip {
   display: flex;
@@ -327,6 +374,7 @@ code {
   border: 0;
   border-radius: 12px;
   overflow: hidden;
+  cursor: pointer;
   background: var(--border);
   color: #fff;
 }
@@ -353,9 +401,8 @@ code {
 }
 .tile.saved .tile-tick { display: block; right: 3px; bottom: 3px; width: 20px; height: 20px; background: var(--ok); }
 .tile.failed .tile-fail { display: block; inset: 14px; width: 28px; height: 28px; background: var(--err); }
-.tile.failed { cursor: pointer; }
 /* Leave room for the strip, so small phones do not clip the card. */
-.has-strip .card img, .has-strip .card video { max-height: clamp(110px, calc(100dvh - 490px), 48vh); }
+.has-strip .card img, .has-strip .card video { max-height: clamp(110px, calc(100dvh - 535px), 48vh); }
 
 .btn {
   display: inline-flex;

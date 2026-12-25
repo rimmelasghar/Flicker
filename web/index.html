@@ -101,6 +101,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
         <span id="video-duration">Video</span>
       </span>
+      <button id="card-remove" class="round-btn card-remove" type="button" aria-label="Remove this file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       <span id="stack-count" class="stack-count" hidden></span>
     </div>
     <p class="swipe-hint" aria-hidden="true">
@@ -110,6 +111,10 @@
   </main>
 
   <footer class="dock">
+    <div id="selection" class="selection" hidden>
+      <span id="selected-count"></span>
+      <button id="clear-btn" class="chip-btn" type="button">Remove all</button>
+    </div>
     <div id="strip" class="strip" role="group" aria-label="Picked files" hidden></div>
     <p id="status" class="status" role="status" aria-live="polite"></p>
     <div id="error-actions" class="error-actions" hidden>
@@ -130,5 +135,24 @@
       <span class="switch" aria-hidden="true"><span class="knob"></span></span>
     </button>
   </footer>
+
+  <dialog id="viewer" class="viewer" aria-label="Preview">
+    <div class="viewer-bar">
+      <span data-viewer="count"></span>
+      <button data-viewer="close" class="round-btn" type="button" aria-label="Close preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="viewer-media">
+      <img data-viewer="img" alt="Preview">
+      <video data-viewer="video" controls playsinline hidden></video>
+      <p data-viewer="missing" hidden>This browser cannot preview this file. It can still be sent.</p>
+    </div>
+    <p data-viewer="note" class="viewer-note" role="status"></p>
+    <div class="viewer-actions">
+      <button data-viewer="prev" class="round-btn" type="button" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg></button>
+      <button data-viewer="remove" class="btn viewer-remove" type="button">Remove</button>
+      <button data-viewer="retry" class="btn btn-primary" type="button">Retry</button>
+      <button data-viewer="next" class="round-btn" type="button" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></button>
+    </div>
+  </dialog>
 </body>
 </html>

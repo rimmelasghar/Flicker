@@ -3,6 +3,7 @@
 import { attachSwipe, startWristFlick } from "./gesture.js";
 import { angleDiff, normalize, startCompass } from "./heading.js";
 import { createTile, updateTile } from "./strip.js";
+import { createViewer } from "./viewer.js";
 
 const TOKEN_KEY = "flick.token";
 const TOKEN_HEADER = "X-Flick-Token";
@@ -12,11 +13,13 @@ const state = {
   // "checking" | "paired" | "unpaired" | "offline"
   pairing: "checking",
   host: "",
-  // Every picked file, in order: { file, name, status, fraction, error, tile }.
+  // Every picked file, in order: { file, name, video, status, fraction, error, tile }.
   // status: "waiting" (needs a flick) | "queued" | "sending" | "saved" | "failed"
   items: [],
   // { item, url } for the photo on the card (the first waiting item), or null.
   photo: null,
+  // The item open in the full-screen preview, or null.
+  viewing: null,
   // The card is animating off screen.
   flying: false,
   // { total, done, saved, failed, error } while uploads run, or null.
@@ -293,6 +296,7 @@ function toggleSendAll() {
 // pointed at the laptop just before, so putting the phone down cannot send.
 function onWristFlick() {
   if (!state.wristEnabled || !state.photo || state.flying || state.calibrating) return;
+  if (state.viewing) return;
   if (state.pairing === "unpaired" || document.hidden) return;
   const problem =
     state.compass === "on"
@@ -344,7 +348,7 @@ function setPhoto(item) {
   state.photo = item ? { item, url: URL.createObjectURL(item.file) } : null;
   const img = $("card-img");
   const video = $("card-video");
-  const showVideo = state.photo !== null && isVideo(item.file);
+  const showVideo = item !== null && item.video;
   img.hidden = showVideo;
   video.hidden = !showVideo;
   $("video-badge").hidden = !showVideo;
@@ -389,8 +393,9 @@ function syncCard() {
 }
 
 function addItem(file) {
-  const item = { file, name: file.name, status: "waiting", fraction: 0, error: null };
-  item.tile = createTile(file, isVideo(file), () => onTileTap(item));
+  const video = isVideo(file);
+  const item = { file, name: file.name, video, status: "waiting", fraction: 0, error: null };
+  item.tile = createTile(file, video, () => viewItem(item));
   updateTile(item.tile, item);
   state.items.push(item);
   $("strip").append(item.tile);
@@ -404,13 +409,16 @@ function removeItems(status) {
 function setItem(item, changes) {
   Object.assign(item, changes);
   updateTile(item.tile, item);
+  if (item === state.viewing) viewItem(item);
 }
 
-// A single waiting photo is already on the card, so it needs no strip.
 function renderStrip(main) {
-  const show = main && (state.items.length > 1 || state.items.some((i) => i.status !== "waiting"));
+  const show = main && state.items.length > 0;
   $("strip").hidden = !show;
   document.body.classList.toggle("has-strip", show);
+  const selected = waiting().length;
+  $("selection").hidden = !show || selected < 2;
+  $("selected-count").textContent = `${selected} selected`;
   const failed = withStatus("failed");
   $("error-actions").hidden = !main || state.run !== null || failed.length === 0;
   $("retry-btn").hidden = failed.every((item) => item.error.permanent);
@@ -505,16 +513,49 @@ function removeFailed() {
   render();
 }
 
-function onTileTap(item) {
-  if (item.status !== "failed") return;
-  if (!item.error.permanent) {
-    enqueue([item]);
-    return;
-  }
+function removeItem(item) {
+  // The file being uploaded, or already saved, cannot be taken back.
+  if (item.status === "sending" || item.status === "saved") return;
+  if (item.status === "queued") state.run.total -= 1;
+  // Its error message no longer applies.
+  if (item.status === "failed" && !state.run) setStatus("");
   item.tile.remove();
   state.items = state.items.filter((other) => other !== item);
-  setStatus(`Removed. ${item.error.message}`);
-  render();
+  syncCard();
+}
+
+function removeSelected() {
+  removeItems("waiting");
+  setStatus("");
+  syncCard();
+}
+
+const viewer = createViewer($("viewer"), {
+  onStep: stepViewer,
+  onRemove: removeViewed,
+  onRetry: () => enqueue([state.viewing]),
+  onClose: () => {
+    state.viewing = null;
+  },
+});
+
+function viewItem(item) {
+  state.viewing = item;
+  viewer.show(item, state.items.indexOf(item), state.items.length);
+}
+
+function stepViewer(by) {
+  const next = state.items[state.items.indexOf(state.viewing) + by];
+  if (next) viewItem(next);
+}
+
+// Remove the previewed file and move on to its neighbour.
+function removeViewed() {
+  const index = state.items.indexOf(state.viewing);
+  removeItem(state.viewing);
+  const next = state.items[Math.min(index, state.items.length - 1)];
+  if (next) viewItem(next);
+  else viewer.close();
 }
 
 // Give up when an upload makes no progress for this long. There is no
@@ -632,8 +673,7 @@ async function sendItem(item, run) {
       setItem(item, { fraction });
       showProgress(fraction);
     });
-    // Drop the file so the phone can free it; the tile keeps its thumbnail.
-    setItem(item, { status: "saved", file: null });
+    setItem(item, { status: "saved" });
     run.saved.push(saved);
   } catch (error) {
     run.error = error;
@@ -670,6 +710,12 @@ async function init() {
   $("file-input").addEventListener("click", () => setPreparing(true));
   $("file-input").addEventListener("cancel", () => setPreparing(false));
   $("file-input").addEventListener("change", onPick);
+  $("clear-btn").addEventListener("click", removeSelected);
+  $("card-remove").addEventListener("click", () => {
+    if (!state.flying && state.photo) removeItem(state.photo.item);
+  });
+  // A press on the button must not start a swipe of the card.
+  $("card-remove").addEventListener("pointerdown", (event) => event.stopPropagation());
   $("retry-btn").addEventListener("click", retryFailed);
   $("skip-btn").addEventListener("click", removeFailed);
   // One tap asks for both sensors: on iPhone each requestPermission call
