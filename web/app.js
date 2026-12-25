@@ -16,6 +16,8 @@ const state = {
   // Further picked photos, sent one per flick after the card.
   queue: [],
   sending: false,
+  // The picker is open, or the phone is still handing over picked files.
+  preparing: false,
   // "off" | "on" | "denied" | "unsupported"
   compass: "off",
   // Latest heading in degrees, or null before the first reading.
@@ -143,9 +145,21 @@ function render() {
   renderSendAll();
   $("unpaired").hidden = !unpaired;
   $("calibrate").hidden = !calibrating;
-  $("empty").hidden = !main || state.photo !== null;
+  const busy = state.preparing || state.sending;
+  $("empty").hidden = !main || state.photo !== null || busy;
+  $("busy").hidden = !main || state.photo !== null || !busy;
+  renderBusy();
   $("card").hidden = !main || state.photo === null;
   $("pick").hidden = !main;
+}
+
+function renderBusy() {
+  $("busy-title").textContent = state.preparing ? "Getting your files ready" : "Sending to your laptop";
+  $("busy-text").textContent = state.preparing
+    ? "Your phone is preparing the files. Videos and cloud photos can take a while."
+    : "Keep this page open until everything is sent.";
+  $("pick").classList.toggle("preparing", state.preparing);
+  $("pick-label").textContent = state.preparing ? "Getting files ready…" : "Choose photos & videos";
 }
 
 const COMPASS_TEXT = {
@@ -358,7 +372,16 @@ function showNext() {
   setPhoto(state.queue.shift() ?? null);
 }
 
+// The browser fires "change" only once the phone has prepared every picked
+// file (cloud download, video export). It reports nothing in between, so show
+// the wait from the moment the picker opens until "change" or "cancel".
+function setPreparing(on) {
+  state.preparing = on;
+  render();
+}
+
 function onPick(event) {
+  setPreparing(false);
   const files = [...event.target.files];
   // Reset so picking the same photo again still fires "change".
   event.target.value = "";
@@ -554,6 +577,7 @@ async function onFlick(dx) {
   }
   showProgress(null);
   state.sending = false;
+  render();
 
   if (!failed.length) {
     const left = state.queue.length + (state.photo ? 1 : 0);
@@ -580,6 +604,8 @@ async function onFlick(dx) {
 }
 
 async function init() {
+  $("file-input").addEventListener("click", () => setPreparing(true));
+  $("file-input").addEventListener("cancel", () => setPreparing(false));
   $("file-input").addEventListener("change", onPick);
   $("retry-btn").addEventListener("click", retry);
   $("skip-btn").addEventListener("click", skip);
