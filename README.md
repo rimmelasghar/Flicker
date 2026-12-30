@@ -97,8 +97,12 @@ example `sudo ufw allow 8443/tcp`.
    Android starts it by itself.
 2. **Calibrate.** Tap *Calibrate*, point the top of the phone at the laptop and tap
    *This is my laptop*. Do it again if the laptop or your seat moves.
-3. **Choose photos & videos.** Pick one or many. With several picked, one flick sends them all,
-   with a progress bar; switch off *Send all with one flick* to send one per flick.
+3. **Choose photos & videos.** Pick one or many. With several picked, one flick sends them all;
+   switch off *Send all with one flick* to send one per flick. Each thumbnail shows its own
+   progress ring, then a tick, or a red mark if it failed. You can pick and flick more
+   files while others are still sending.
+   Tap a thumbnail to preview it, or to remove or retry it. *Remove all* clears the selection.
+   Removing only affects the phone page: files already saved on the laptop stay there.
 4. **Send.** While the phone points at the laptop, the needle and the photo outline turn
    green. Swipe the photo up, or hold still for a moment and flick the phone towards the
    laptop. The phone shows *Sent* and the file is in the folder.
